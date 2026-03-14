@@ -20,8 +20,8 @@ interface RequestRow {
 
 const STATUS_MAP: Record<number, { label: string; color: string; icon: string }> = {
   0: { label: 'PENDING',   color: '#a07c10', icon: '⏳' },
-  1: { label: 'APPROVED',  color: '#1a7a3f', icon: '✓'  },
-  2: { label: 'REJECTED',  color: '#b03030', icon: '✕'  },
+  1: { label: 'REJECTED',  color: '#b03030', icon: '✕'  },
+  2: { label: 'APPROVED',  color: '#1a7a3f', icon: '✓'  },
   3: { label: 'COMPLETED', color: '#1a7a3f', icon: '✓'  },
 }
 
@@ -364,7 +364,7 @@ export default function RecordPage() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [onlyMine, setOnlyMine] = useState(false)
-  const [excludeRejected, setExcludeRejected] = useState(true)
+  const [excludeRejected, setExcludeRejected] = useState(false)
 
   // UI state
   const [ready, setReady] = useState(false)       // preloader done
@@ -406,15 +406,15 @@ export default function RecordPage() {
     return () => { o1?.disconnect(); o2?.disconnect() }
   }, [])
 
-  // Data fetching
+  // Data fetching + auto-refresh every 15s
   useEffect(() => {
     if (!publicClient) return
     let cancelled = false
-    const load = async () => {
-      setLoading(true)
+    const load = async (silent = false) => {
+      if (!silent) setLoading(true)
       try {
         const count = await publicClient.readContract({ address: SERVICE_ADDRESS, abi: TS_ABI, functionName: 'getRequestCount' }) as bigint
-        if (Number(count) === 0) { setRows([]); setLoading(false); return }
+        if (Number(count) === 0) { setRows([]); if (!silent) setLoading(false); return }
         const fetched: RequestRow[] = []
         for (let i = 0; i < Number(count); i++) {
           try {
@@ -441,10 +441,11 @@ export default function RecordPage() {
         } catch {}
         if (!cancelled) setRows(fetched)
       } catch (e) { console.error(e) }
-      if (!cancelled) setLoading(false)
+      if (!cancelled && !silent) setLoading(false)
     }
     load()
-    return () => { cancelled = true }
+    const interval = setInterval(() => { if (!cancelled) load(true) }, 15000)
+    return () => { cancelled = true; clearInterval(interval) }
   }, [publicClient])
 
   useEffect(() => {
@@ -653,8 +654,8 @@ export default function RecordPage() {
             {[
               { label: 'Total', value: rows.length, color: 'var(--ink)' },
               { label: 'Pending', value: rows.filter(r => r.status === 0).length, color: '#a07c10' },
-              { label: 'Approved', value: rows.filter(r => r.status === 1 || r.status === 3).length, color: '#1a7a3f' },
-              { label: 'Rejected', value: rows.filter(r => r.status === 2).length, color: '#b03030' },
+              { label: 'Approved', value: rows.filter(r => r.status === 2 || r.status === 3).length, color: '#1a7a3f' },
+              { label: 'Rejected', value: rows.filter(r => r.status === 1).length, color: '#b03030' },
             ].map(s => (
               <div key={s.label} style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
                 <span style={{ fontFamily: 'JetBrains Mono', fontSize: '1.1rem', fontWeight: 600, color: s.color }}>{s.value}</span>

@@ -343,8 +343,8 @@ export default function OfficerDashboard() {
                     <span style={{ fontSize: '0.85rem' }}>{certLabel(req.serviceType)}</span>
                     <span className="mono-label" style={{ color: 'var(--muted)', fontSize: '0.65rem' }}>#{req.id.toString()}</span>
                   </div>
-                  <span className="mono-label" style={{ padding: '0.25rem 0.65rem', borderRadius: '3px', background: req.status === 1 ? 'rgba(43,181,92,0.12)' : 'rgba(224,80,80,0.1)', color: req.status === 1 ? '#2bb55c' : '#e05050', border: `1px solid ${req.status === 1 ? 'rgba(43,181,92,0.3)' : 'rgba(224,80,80,0.2)'}` }}>
-                    {req.status === 1 ? 'ISSUED' : 'REJECTED'}
+                  <span className="mono-label" style={{ padding: '0.25rem 0.65rem', borderRadius: '3px', background: req.status === 2 ? 'rgba(43,181,92,0.12)' : 'rgba(224,80,80,0.1)', color: req.status === 2 ? '#2bb55c' : '#e05050', border: `1px solid ${req.status === 2 ? 'rgba(43,181,92,0.3)' : 'rgba(224,80,80,0.2)'}` }}>
+                    {req.status === 2 ? 'ISSUED' : 'REJECTED'}
                   </span>
                 </div>
               ))}

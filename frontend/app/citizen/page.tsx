@@ -135,9 +135,9 @@ export default function CitizenDashboard() {
     a.click()
   }
 
-  const issuedCerts   = requests.filter(r => r.status === 1)
+  const issuedCerts   = requests.filter(r => r.status === 2)
   const pendingReqs   = requests.filter(r => r.status === 0)
-  const rejectedReqs  = requests.filter(r => r.status === 2)
+  const rejectedReqs  = requests.filter(r => r.status === 1)
 
   const docLink = (userDoc: string) => {
     if (!userDoc) return null
