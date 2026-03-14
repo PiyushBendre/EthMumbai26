@@ -422,38 +422,56 @@ export default function RecordPage() {
             fetched.push({ id: i, citizen: req.citizen, serviceType: req.serviceType, status: Number(req.status), timestamp: req.timestamp, escrowAmount: req.escrowAmount, txHash: '' })
           } catch {}
         }
-        // Fetch tx hash per request — calibrate block time from current block
+        // Fetch tx hash per request using RequestCreated event
         try {
           const currentBlockNum = await publicClient.getBlockNumber()
           const currentBlockData = await publicClient.getBlock({ blockNumber: currentBlockNum })
-          const currentTs  = Number(currentBlockData.timestamp)
-          const currentBn  = Number(currentBlockNum)
+          const currentTs = Number(currentBlockData.timestamp)
+          const currentBn = Number(currentBlockNum)
+
+          // Post-merge Sepolia (after Sep 15 2022) uses exactly 12s/block slots.
+          // Pre-merge PoW average was ~30s. Using the all-time average (~14s) causes
+          // 150k+ block estimation errors for recent requests — fix: use 12s for post-merge.
+          const MERGE_TS = 1663224179  // Sepolia merge timestamp
           const GENESIS_TS = 1633267481
-          const avgBlockTime = (currentTs - GENESIS_TS) / currentBn // actual avg block time
+          const preMergeAvgBlockTime = (MERGE_TS - GENESIS_TS) / 1450411  // ~14.7s
 
           const eventAbi = { type: 'event' as const, name: 'RequestCreated', inputs: [
             { indexed: true,  name: 'id',          type: 'uint256' },
             { indexed: true,  name: 'citizen',     type: 'address' },
             { indexed: true,  name: 'officer',     type: 'address' },
             { indexed: false, name: 'serviceType', type: 'string'  },
-            { indexed: false, name: 'escrowAmount',type: 'uint256' },
+            { indexed: false, name: 'escrowAmount', type: 'uint256' },
           ]}
 
-          await Promise.all(fetched.map(async row => {
+          // Sequential to avoid RPC rate limits
+          for (const row of fetched) {
             try {
-              const blocksBack = Math.ceil((currentTs - Number(row.timestamp)) / avgBlockTime)
-              const est        = currentBn - blocksBack
-              const fromBlock  = BigInt(Math.max(0, est - 5000))
-              const toBlock    = BigInt(Math.min(currentBn, est + 5000))
+              const reqTs = Number(row.timestamp)
+              // Calculate blocks back using accurate per-era block time
+              let blocksBack: number
+              if (reqTs >= MERGE_TS) {
+                // Post-merge: 12s/slot (missed slots average ~12-13s, use 12.5)
+                blocksBack = Math.ceil((currentTs - reqTs) / 12.5)
+              } else {
+                const preMergeBack = (MERGE_TS - reqTs) / preMergeAvgBlockTime
+                const postMergeBack = (currentTs - MERGE_TS) / 12.5
+                blocksBack = Math.ceil(preMergeBack + postMergeBack)
+              }
+              const est       = currentBn - blocksBack
+              const fromBlock = BigInt(Math.max(0, est - 1500))
+              const toBlock   = BigInt(Math.min(currentBn, est + 1500))
               const logs = await publicClient.getLogs({
                 address: SERVICE_ADDRESS, event: eventAbi,
                 args: { id: BigInt(row.id) },
                 fromBlock, toBlock,
               })
               if (logs[0]) row.txHash = logs[0].transactionHash || ''
-            } catch {}
-          }))
-        } catch {}
+            } catch (e) {
+              console.warn(`getLogs failed for request ${row.id}:`, e)
+            }
+          }
+        } catch (e) { console.error('tx hash fetch error:', e) }
         if (!cancelled) setRows(fetched)
       } catch (e) { console.error(e) }
       if (!cancelled && !silent) setLoading(false)
