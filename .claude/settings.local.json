@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl -s -X POST \"https://ethmum26.piyushbendre2004.workers.dev/api/ddocs?apiKey=rO-GMB7cbjeFQJTh88kUcS_QhI5SqRno\" -H \"Content-Type: application/json\" -d \"{\"\"title\"\": \"\"Test CertChain\"\", \"\"content\"\": \"\"# Test\\\\nHello from CertChain\"\"}\")",
+      "Bash(curl -s \"https://ethmum26.piyushbendre2004.workers.dev/llm.txt\")"
+    ]
+  }
+}

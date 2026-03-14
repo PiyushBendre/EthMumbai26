@@ -1,0 +1,88 @@
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+yarn.lock
+package-lock.json
+pnpm-lock.yaml
+
+# Next.js
+/.next/
+/out/
+.next/
+next-env.d.ts
+*.next
+
+# Build outputs
+/dist/
+/build/
+.vercel
+.turbo
+
+# Hardhat
+/artifacts/
+/cache/
+/typechain-types/
+flatten.sol
+hardhat.config.*.backup
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+.env*.local
+
+# IDE & Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+*.sublime-workspace
+*.sublime-project
+.vim
+
+# OS
+.DS_Store
+.env.local
+.env.production.local
+.env.test.local
+Thumbs.db
+ehthumbs.db
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# Testing
+/coverage/
+.nyc_output
+
+# Misc
+*.pem
+._*
+.AppleDouble
+.LSOverride
+*.un~
+.eslintcache
+.stylelintcache
+
+# Development
+localhost.pem
+localhost-key.pem
+
+# Deployment
+deploy_output.txt
+deployed_addresses.json.backup
+
+# Local deployment artifacts
+/typechain/
+contracts/artifacts
+contracts/cache
