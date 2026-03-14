@@ -32,42 +32,18 @@ export interface ApplicationDDoc {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-// Max base64 size to embed inline (~750 KB decoded = ~1 MB base64)
-const MAX_EMBED_B64 = 1_000_000
-
-/** Render a single uploaded file inline in markdown */
+/** Render a single uploaded file as metadata only (no base64 to keep payload small) */
 function renderFileInline(doc: { name: string; base64: string; type: string }): string {
   const sizeKB = (doc.base64.length * 0.75 / 1024).toFixed(0)
   const isImage = doc.type.startsWith('image/')
   const isPdf = doc.type === 'application/pdf'
-  const tooBig = doc.base64.length > MAX_EMBED_B64
+  const icon = isImage ? '🖼' : isPdf ? '📄' : '📎'
 
-  if (isImage) {
-    if (tooBig) {
-      return `### 🖼 ${doc.name} (${sizeKB} KB)
+  return `### ${icon} ${doc.name}
 
-> File too large to embed inline. Stored in application record.
-`
-    }
-    return `### 🖼 ${doc.name} (${sizeKB} KB)
-
-![${doc.name}](data:${doc.type};base64,${doc.base64})
-`
-  }
-
-  if (isPdf) {
-    return `### 📄 ${doc.name} (${sizeKB} KB)
-
-> PDF document — open the link below to download and view:
-
-[⬇ Download ${doc.name}](data:${doc.type};base64,${doc.base64})
-`
-  }
-
-  // Generic binary/text file
-  return `### 📎 ${doc.name} (${sizeKB} KB · \`${doc.type}\`)
-
-[⬇ Download ${doc.name}](data:${doc.type};base64,${doc.base64})
+- **Type:** \`${doc.type}\`
+- **Size:** ~${sizeKB} KB
+- **Status:** Submitted with application
 `
 }
 
@@ -91,17 +67,19 @@ ${data.notes || '_None provided_'}
 ${docSections}
 
 ---
-_This document is end-to-end encrypted via Fileverse and stored on the CertChain platform._
+_This document is end-to-end encrypted via Fileverse and stored on the Sarkar On-Chain platform._
 `
 }
 
-/** Format issued certificate as a Fileverse markdown document */
+/** Format issued certificate as a Fileverse markdown document with embedded JSON */
 function certToMarkdown(params: {
   appId: string
   citizenAddress: string
   officerAddress: string
   certType: string
   certTypeLabel: string
+  citizenName: string
+  fatherName?: string
   details: Record<string, string>
   issuedAt: string
 }): string {
@@ -109,21 +87,40 @@ function certToMarkdown(params: {
     .map(([k, v]) => `- **${k}:** ${v}`)
     .join('\n')
 
+  // Machine-readable data block — parsed by citizen page to regenerate certificate PNG
+  const certData = {
+    version: '1.0',
+    certType: params.certType,
+    certTypeLabel: params.certTypeLabel,
+    citizenName: params.citizenName,
+    fatherName: params.fatherName || '',
+    citizenAddress: params.citizenAddress,
+    officerAddress: params.officerAddress,
+    appId: params.appId,
+    issuedAt: params.issuedAt,
+    details: params.details,
+  }
+
   return `# Issued Certificate — ${params.certTypeLabel}
 
 **Certificate Type:** ${params.certTypeLabel}
 **Issued To:** \`${params.citizenAddress}\`
+**Name:** ${params.citizenName}${params.fatherName ? `\n**Father / Guardian:** ${params.fatherName}` : ''}
 **Issued By (Officer):** \`${params.officerAddress}\`
 **Application ID:** \`${params.appId}\`
 **Issued At:** ${params.issuedAt}
 **Blockchain:** Sepolia Testnet
-**Platform:** CertChain
+**Platform:** Sarkar On-Chain
 
 ## Details
 ${detailLines || '_None_'}
 
 ---
-_This certificate is verifiable on-chain via the CertChain smart contract._
+_This certificate is verifiable on-chain via the Sarkar On-Chain smart contract._
+
+\`\`\`cert-data
+${JSON.stringify(certData)}
+\`\`\`
 `
 }
 
@@ -133,18 +130,40 @@ function parseDDoc(json: any): DDoc {
   // Get response:    { ddocId, link, ... }
   const inner = json?.data ?? json
   const id = inner?.ddocId ?? inner?.id ?? ''
-
-  // After blockchain sync, the API returns the full docs.fileverse.io URL with #key=
-  const syncedLink: string = inner?.link ?? ''
-  const isSyncedLink = syncedLink.includes('docs.fileverse.io')
-
-  // linkKey is returned immediately on creation — use it to build a ddocs.new viewer URL
-  // so the document is viewable without waiting for blockchain sync (~2 min)
+  const apiLink: string = inner?.link ?? ''
   const linkKey: string = inner?.linkKey ?? ''
-  const immediateLink = id && linkKey ? `https://ddocs.new/d/${id}#key=${linkKey}` : ''
 
-  const url = isSyncedLink ? syncedLink : (immediateLink || '')
-  return { id, hash: id, url }
+  // '/document/create' is a placeholder returned during creation — not a real doc URL
+  const isRealLink = apiLink && !apiLink.includes('/document/create')
+
+  const url = isRealLink
+    ? apiLink
+    : linkKey
+      ? `https://ddocs.new/d/${id}#key=${linkKey}`
+      : `https://ddocs.new/${id}`
+
+  // hash = full viewable URL so req.userDoc on-chain IS the clickable link
+  return { id, hash: url, url }
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * After creation, do a follow-up GET to resolve the real docs.fileverse.io URL
+ * with the assigned slot number (e.g. /49#key=...).
+ */
+async function resolveRealUrl(ddoc: DDoc): Promise<DDoc> {
+  if (!ddoc.id || ddoc.id.startsWith('fv_')) return ddoc // mock — skip
+  try {
+    const res = await fetch(url(`/${ddoc.id}`))
+    if (!res.ok) return ddoc
+    const data = await res.json()
+    const realUrl: string = data?.link ?? data?.data?.link ?? ''
+    if (realUrl.startsWith('https://docs.fileverse.io/')) {
+      return { ...ddoc, hash: realUrl, url: realUrl }
+    }
+  } catch { /* ignore */ }
+  return ddoc
 }
 
 // ─── Public API ──────────────────────────────────────────────────────────────
@@ -169,7 +188,8 @@ export async function createApplicationDDoc(
       console.warn('Fileverse create error:', res.status, await res.text().catch(() => ''))
       return mockDDoc(data.applicantAddress + data.certType)
     }
-    return parseDDoc(await res.json())
+    const ddoc = parseDDoc(await res.json())
+    return await resolveRealUrl(ddoc)
   } catch (e) {
     console.warn('Fileverse unreachable, using mock:', e)
     return mockDDoc(data.applicantAddress + data.certType)
@@ -211,6 +231,8 @@ export async function issueCertDDoc(params: {
   officerAddress: string
   certType: string
   certTypeLabel: string
+  citizenName: string
+  fatherName?: string
   details: Record<string, string>
 }): Promise<DDoc> {
   const issuedAt = new Date().toISOString()
@@ -227,7 +249,8 @@ export async function issueCertDDoc(params: {
       console.warn('Fileverse cert error:', res.status, await res.text().catch(() => ''))
       return mockDDoc(params.appId + 'issued')
     }
-    return parseDDoc(await res.json())
+    const ddoc = parseDDoc(await res.json())
+    return await resolveRealUrl(ddoc)
   } catch (e) {
     console.warn('issueCertDDoc failed, using mock:', e)
     return mockDDoc(params.appId + 'issued')

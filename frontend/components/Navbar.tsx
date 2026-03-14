@@ -24,28 +24,28 @@ interface NavLink {
 }
 
 const NAV_LINKS: NavLink[] = [
-  { href: '/', label: 'Home', icon: '🏠', roles: ['public'] },
-  { href: '/register', label: 'Register', icon: '📝', roles: ['public', 'citizen', 'officer', 'admin'] },
-  { href: '/apply', label: 'Apply for Certificate', icon: '📄', roles: ['citizen'] },
-  { href: '/citizen', label: 'My Applications', icon: '📋', roles: ['citizen'] },
-  { href: '/officer', label: 'Review Requests', icon: '👮', roles: ['officer'] },
-  { href: '/admin', label: 'Admin Panel', icon: '🔐', roles: ['admin'] }
+  { href: '/', label: 'Home', icon: '', roles: ['public'] },
+
+  { href: '/apply', label: 'Apply for Certificate', icon: '', roles: ['citizen'] },
+  { href: '/citizen', label: 'My Applications', icon: '', roles: ['citizen'] },
+  { href: '/dashboard/officer', label: 'Review Requests', icon: '', roles: ['officer'] },
+  { href: '/dashboard/admin', label: 'Admin Panel', icon: '', roles: ['admin'] }
 
 ]
 
 const ROLE_CONFIG = {
   citizen: {
-    title: '👤 Citizen',
+    title: 'Citizen',
     color: '#7bf796',
     bgColor: 'rgba(123, 247, 150, 0.1)',
   },
   officer: {
-    title: '👮 Officer',
+    title: 'Officer',
     color: '#7eb8f7',
     bgColor: 'rgba(126, 184, 247, 0.1)',
   },
   admin: {
-    title: '🔐 Main Admin',
+    title: 'Main Admin',
     color: '#f7a87b',
     bgColor: 'rgba(247, 168, 123, 0.1)',
   },
@@ -103,7 +103,7 @@ export function Navbar() {
     }}>
       {/* Logo */}
       <Link href="/" className="display-heading" style={{ fontSize: '1.8rem', textDecoration: 'none', color: 'var(--ink)' }}>
-          Cert<span style={{ color: 'var(--gold)' }}>Chain</span>
+          Sarkar<span style={{ color: 'var(--gold)' }}> On-Chain</span>
         </Link>
       {/* Navigation Links */}
       <div style={{
@@ -123,7 +123,7 @@ export function Navbar() {
               textDecoration: 'none',
               fontSize: '0.75rem',
               fontFamily: 'JetBrains Mono, monospace',
-              fontWeight: isActive(link.href) ? 600 : 400,
+              fontWeight: 600,
               color: isActive(link.href) ? 'var(--ink)' : 'var(--muted)',
               background: isActive(link.href) ? 'var(--border)' : 'transparent',
               transition: 'all 0.2s ease',
@@ -132,7 +132,7 @@ export function Navbar() {
               border: '1px solid transparent',
             }}
           >
-            {link.icon} {link.label}
+            {link.label}
           </Link>
         ))}
       </div>

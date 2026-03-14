@@ -25,7 +25,7 @@ function httpsRequest(
       method,
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'CertChain/1.0',
+        'User-Agent': 'Sarkar-On-Chain/1.0',
         ...(body ? { 'Content-Length': Buffer.byteLength(body).toString() } : {}),
       },
       timeout: 20000,

@@ -90,12 +90,18 @@ export default function ApplyPage() {
         const r = await fetch(`/api/fileverse?ddocId=${ddoc.id}`)
         const d = await r.json()
         const syncedLink = d.link && d.link.includes('docs.fileverse.io') ? d.link : null
-        setDdoc(prev => prev ? {
-          ...prev,
-          content: d.content || prev.content,
-          syncStatus: d.syncStatus || prev.syncStatus,
-          link: syncedLink || prev.link,
-        } : prev)
+        setDdoc(prev => {
+          if (!prev) return prev
+          if (syncedLink && prev.hash) {
+            try { localStorage.setItem('fv_link_' + prev.hash, syncedLink) } catch {}
+          }
+          return {
+            ...prev,
+            content: d.content || prev.content,
+            syncStatus: d.syncStatus || prev.syncStatus,
+            link: syncedLink || prev.link,
+          }
+        })
         if (!syncedLink && attempts < 60) {
           attempts++
           pollRef.current = setTimeout(poll, 3000)
@@ -125,7 +131,11 @@ export default function ApplyPage() {
         submittedAt: new Date().toISOString(),
         notes,
       })
-      setDdoc({ id: result.id, hash: result.hash, content: null, link: result.url || null, syncStatus: 'pending', uploading: false, error: null })
+      const initialLink = result.url || null
+      if (initialLink && result.hash) {
+        try { localStorage.setItem('fv_link_' + result.hash, initialLink) } catch {}
+      }
+      setDdoc({ id: result.id, hash: result.hash, content: null, link: initialLink, syncStatus: 'pending', uploading: false, error: null })
     } catch (e: any) {
       setDdoc({ id: '', hash: '', content: null, link: null, syncStatus: 'failed', uploading: false, error: e?.message || 'Upload failed' })
     } finally {
@@ -284,6 +294,7 @@ export default function ApplyPage() {
         {ddoc && <FileverseStatus ddoc={ddoc} onRetry={uploadToFileverse} />}
 
         <div className="card-dark" style={{ marginBottom: '1.25rem' }}>
+          
           <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '1.25rem' }}>Summary</div>
           <SummaryRow label="Certificate Type" value={selectedCert?.label || '—'} />
           <SummaryRow
@@ -440,11 +451,19 @@ function FileverseStatus({ ddoc, onRetry }: { ddoc: DDocState; onRetry: () => vo
           ) : null}
         </div>
       </div>
-      <div style={{ padding: '0.85rem 1rem', fontSize: '0.8rem', color: 'var(--muted)' }}>
-        {ddoc.uploading ? 'Encrypting and uploading your documents...' :
-          isMock ? (ddoc.error || 'Could not reach Fileverse API.') :
-          isSynced ? `Synced on-chain. ID: ${ddoc.id}` :
-          ddoc.link ? `Uploaded. ID: ${ddoc.id}` : 'Generating link...'}
+      <div style={{ padding: '0.85rem 1rem' }}>
+        {ddoc.uploading ? (
+          <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Uploading your documents...</span>
+        ) : isMock ? (
+          <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>{ddoc.error || 'Could not reach Fileverse API.'}</span>
+        ) : (
+          <div>
+            <div className="mono-label" style={{ color: 'var(--muted)', marginBottom: '0.3rem' }}>Fileverse Doc ID</div>
+            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.78rem', color: '#7eb8f7', wordBreak: 'break-all' }}>
+              {ddoc.id}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -91,22 +91,7 @@ export default function AdminDashboard() {
 
   return (
     <div style={{ minHeight: '100vh' }}>
-      <header style={{
-        padding: '1.5rem 4rem', display: 'flex',
-        justifyContent: 'space-between', alignItems: 'center',
-        borderBottom: '1px solid var(--border)',
-      }}>
-        <Link href="/" className="display-heading" style={{ fontSize: '1.8rem', textDecoration: 'none', color: 'var(--ink)' }}>
-          Cert<span style={{ color: 'var(--gold)' }}>Chain</span>
-        </Link>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <span className="mono-label" style={{ color: 'var(--gold)', border: '1px solid var(--gold)', padding: '0.3rem 0.7rem', borderRadius: '2px' }}>
-            🔐 Admin
-          </span>
-          <ConnectButton />
-        </div>
-      </header>
-
+      
       <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '4rem 2rem' }}>
         <div className="mono-label" style={{ color: 'var(--muted)', marginBottom: '0.5rem' }}>Admin Dashboard</div>
         <h1 className="display-heading" style={{ fontSize: '3.5rem', marginBottom: '1rem' }}>Control Panel</h1>
@@ -124,32 +109,8 @@ export default function AdminDashboard() {
             </p>
           </div>
         )}
-        {isConnected && isAdmin && (
-          <div style={{
-            padding: '0.75rem 1rem', marginBottom: '2rem',
-            background: 'rgba(123,247,150,0.06)', border: '1px solid rgba(123,247,150,0.2)',
-            borderRadius: '6px',
-          }}>
-            <span className="mono-label" style={{ color: '#7bf796' }}>
-              Authenticated as main admin: {address?.slice(0, 6)}...{address?.slice(-4)}
-            </span>
-          </div>
-        )}
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '3rem' }}>
-          {[
-            { label: 'Pending Officers', value: pendingOfficers.length, color: 'var(--gold)' },
-            { label: 'Active Officers', value: activeOfficers.length, color: 'var(--teal)' },
-            { label: 'Total Registered', value: officers.length, color: 'var(--ink)' },
-            { label: 'Contract', value: `${SERVICE_ADDRESS.slice(0, 6)}...`, color: 'var(--muted)' },
-          ].map(s => (
-            <div key={s.label} className="card-light" style={{ textAlign: 'center' }}>
-              <div className="display-heading" style={{ fontSize: '2.5rem', color: s.color, marginBottom: '0.25rem' }}>{s.value}</div>
-              <div className="mono-label" style={{ color: 'var(--muted)', fontSize: '0.55rem' }}>{s.label}</div>
-            </div>
-          ))}
-        </div>
+       
 
         {/* Tx feedback */}
         {txError && (

@@ -4,7 +4,7 @@ import { sepolia } from 'wagmi/chains'
 import { http, fallback } from 'wagmi'
 
 export const wagmiConfig = getDefaultConfig({
-  appName: 'CertChain',
+  appName: 'Sarkar On-Chain',
   projectId: process.env.NEXT_PUBLIC_WALLETCONNECT_ID || 'demo',
   chains: [sepolia],
   transports: {
