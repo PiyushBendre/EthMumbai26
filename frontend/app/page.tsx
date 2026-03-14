@@ -422,22 +422,37 @@ export default function RecordPage() {
             fetched.push({ id: i, citizen: req.citizen, serviceType: req.serviceType, status: Number(req.status), timestamp: req.timestamp, escrowAmount: req.escrowAmount, txHash: '' })
           } catch {}
         }
+        // Fetch tx hash per request — calibrate block time from current block
         try {
-          const logs = await publicClient.getLogs({
-            address: SERVICE_ADDRESS,
-            event: { type: 'event', name: 'RequestCreated', inputs: [
-              { indexed: true, name: 'id', type: 'uint256' },
-              { indexed: true, name: 'citizen', type: 'address' },
-              { indexed: true, name: 'officer', type: 'address' },
-              { indexed: false, name: 'serviceType', type: 'string' },
-              { indexed: false, name: 'escrowAmount', type: 'uint256' },
-            ]},
-            fromBlock: 0n,
-          })
-          for (const log of logs) {
-            const row = fetched.find(r => r.id === Number((log.args as any).id))
-            if (row) row.txHash = log.transactionHash || ''
-          }
+          const currentBlockNum = await publicClient.getBlockNumber()
+          const currentBlockData = await publicClient.getBlock({ blockNumber: currentBlockNum })
+          const currentTs  = Number(currentBlockData.timestamp)
+          const currentBn  = Number(currentBlockNum)
+          const GENESIS_TS = 1633267481
+          const avgBlockTime = (currentTs - GENESIS_TS) / currentBn // actual avg block time
+
+          const eventAbi = { type: 'event' as const, name: 'RequestCreated', inputs: [
+            { indexed: true,  name: 'id',          type: 'uint256' },
+            { indexed: true,  name: 'citizen',     type: 'address' },
+            { indexed: true,  name: 'officer',     type: 'address' },
+            { indexed: false, name: 'serviceType', type: 'string'  },
+            { indexed: false, name: 'escrowAmount',type: 'uint256' },
+          ]}
+
+          await Promise.all(fetched.map(async row => {
+            try {
+              const blocksBack = Math.ceil((currentTs - Number(row.timestamp)) / avgBlockTime)
+              const est        = currentBn - blocksBack
+              const fromBlock  = BigInt(Math.max(0, est - 5000))
+              const toBlock    = BigInt(Math.min(currentBn, est + 5000))
+              const logs = await publicClient.getLogs({
+                address: SERVICE_ADDRESS, event: eventAbi,
+                args: { id: BigInt(row.id) },
+                fromBlock, toBlock,
+              })
+              if (logs[0]) row.txHash = logs[0].transactionHash || ''
+            } catch {}
+          }))
         } catch {}
         if (!cancelled) setRows(fetched)
       } catch (e) { console.error(e) }
