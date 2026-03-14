@@ -1107,6 +1107,7 @@ export function useApproveRequest() {
         abi: TS_ABI,
         functionName: 'approveRequest',
         args: [id, adminDoc],
+        gas: 500000n,
       })
     },
     [writeContractAsync]

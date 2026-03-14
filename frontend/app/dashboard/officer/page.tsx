@@ -1,11 +1,10 @@
 'use client'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { ConnectButton } from '@rainbow-me/rainbowkit'
 import { useAccount, usePublicClient } from 'wagmi'
 import { formatEther } from 'viem'
 import { CERT_TYPES } from '@/lib/wagmi'
 import { useApproveRequest, useRejectRequest, useOfficerRequests, TS_ABI, SERVICE_ADDRESS } from '@/hooks/useTransparentService'
-import { issueCertDDoc } from '@/lib/fileverse'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface ServiceRequest {
@@ -34,37 +33,26 @@ const CERT_FIELDS: Record<string, { label: string; key: string; placeholder?: st
     { label: 'Category (SC / ST / OBC / General)', key: 'Category', placeholder: 'OBC' },
     { label: 'Sub-Caste (if applicable)', key: 'Sub-Caste', placeholder: 'Leave blank if none' },
   ],
-  domicile: [
-    { label: 'Current Residential Address', key: 'Residential Address', placeholder: 'Full address' },
-    { label: 'Duration of Residence', key: 'Duration of Residence', placeholder: 'e.g. 15 years' },
-    { label: 'District', key: 'District', placeholder: 'District name' },
+  liquor: [
+    { label: 'Business / Establishment Name', key: 'Business Name', placeholder: 'e.g. Sharma Wines & Spirits' },
+    { label: 'Business Address', key: 'Business Address', placeholder: 'Full address of premises' },
+    { label: 'Licence Type', key: 'Licence Type', placeholder: 'e.g. FL-1 / FL-2 / CL-3' },
+    { label: 'Validity Period', key: 'Validity Period', placeholder: 'e.g. 01/04/2025 – 31/03/2026' },
   ],
-  birth: [
-    { label: 'Date of Birth (DD/MM/YYYY)', key: 'Date of Birth', placeholder: '01/01/2000' },
-    { label: 'Place of Birth', key: 'Place of Birth', placeholder: 'Hospital / Village / City' },
-    { label: "Mother's Name", key: "Mother's Name", placeholder: "Mother's full name" },
-  ],
-  death: [
-    { label: 'Date of Death (DD/MM/YYYY)', key: 'Date of Death', placeholder: '01/01/2025' },
-    { label: 'Place of Death', key: 'Place of Death', placeholder: 'Hospital / Village / City' },
-    { label: 'Age at Time of Death', key: 'Age', placeholder: '65 years' },
-    { label: 'Cause of Death', key: 'Cause of Death', placeholder: 'Natural causes / Illness...' },
-  ],
-  marriage: [
-    { label: 'Date of Marriage (DD/MM/YYYY)', key: 'Date of Marriage', placeholder: '14/02/2024' },
-    { label: 'Place of Marriage', key: 'Place of Marriage', placeholder: 'Venue / City' },
-    { label: 'Registration Number', key: 'Registration No.', placeholder: 'e.g. MR/2024/00123' },
+  driving: [
+    { label: 'Date of Birth (DD/MM/YYYY)', key: 'Date of Birth', placeholder: '01/01/1995' },
+    { label: 'Blood Group', key: 'Blood Group', placeholder: 'e.g. B+' },
+    { label: 'Vehicle Class', key: 'Vehicle Class', placeholder: 'e.g. LMV / MCWG / HMV' },
+    { label: 'Validity (Non-Transport)', key: 'Validity', placeholder: 'e.g. Valid till 01/01/2045' },
   ],
 }
 
 // Relation label per cert type for "fatherName" field
 const RELATION_LABEL: Record<string, string> = {
-  income:   "Father's / Husband's Name",
-  caste:    "Father's Name",
-  domicile: "Father's / Husband's Name",
-  birth:    "Father's Name",
-  death:    "Next of Kin's Name",
-  marriage: "Spouse 2 Full Name",
+  income:  "Father's / Husband's Name",
+  caste:   "Father's Name",
+  liquor:  "Owner / Authorised Signatory Name",
+  driving: "Father's Name",
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -91,9 +79,16 @@ export default function OfficerDashboard() {
   const [citizenName, setCitizenName]     = useState('')
   const [fatherName, setFatherName]       = useState('')
   const [certFieldValues, setCertFieldValues] = useState<Record<string, string>>({})
+  const [successAlert, setSuccessAlert]   = useState<{ name: string; type: string; txHash: string } | null>(null)
 
   const certLabel = (t: string) => CERT_TYPES.find(c => c.id === t)?.label || t
-  const certEmoji = (t: string) => CERT_TYPES.find(c => c.id === t)?.emoji || '📄'
+
+  // Auto-refresh records every 10s
+  useEffect(() => {
+    if (!address) return
+    const id = setInterval(() => { refetchIds() }, 10000)
+    return () => clearInterval(id)
+  }, [address, refetchIds])
 
   // Fetch requests
   useEffect(() => {
@@ -162,26 +157,25 @@ export default function OfficerDashboard() {
     setProcessing(approveModal.id)
     setTxError('')
     try {
-      const details: Record<string, string> = { ...certFieldValues }
-      details['Wallet Address']  = approveModal.citizen
-      details['Blockchain']      = 'Ethereum Sepolia'
-      details['Issued On']       = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
-      details['Fee Paid']        = `${formatEther(approveModal.fee)} ETH`
-
-      const ddoc = await issueCertDDoc({
-        appId:           approveModal.id.toString(),
-        citizenAddress:  approveModal.citizen,
-        officerAddress:  address,
-        certType:        approveModal.serviceType,
-        certTypeLabel:   certLabel(approveModal.serviceType),
-        citizenName:     citizenName.trim(),
-        fatherName:      fatherName.trim() || undefined,
-        details,
+      const certRecord = JSON.stringify({
+        certType:       approveModal.serviceType,
+        certTypeLabel:  certLabel(approveModal.serviceType),
+        citizenName:    citizenName.trim(),
+        fatherName:     fatherName.trim() || undefined,
+        citizen:        approveModal.citizen,
+        officer:        address,
+        issuedOn:       new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }),
+        feePaid:        `${formatEther(approveModal.fee)} ETH`,
+        blockchain:     'Ethereum Sepolia',
+        ...certFieldValues,
       })
 
-      await approve(approveModal.id, ddoc.hash)
+      const txHash = await approve(approveModal.id, certRecord)
+      const approved = { name: citizenName.trim(), type: certLabel(approveModal.serviceType), txHash: txHash || '' }
       setApproveModal(null)
       await refetchIds()
+      setSuccessAlert(approved)
+      setTimeout(() => setSuccessAlert(null), 8000)
     } catch (e: any) {
       setTxError(e?.shortMessage || e?.message || 'Approval failed')
     }
@@ -237,7 +231,6 @@ export default function OfficerDashboard() {
 
         {address && !loading && pendingRequests.length === 0 && doneRequests.length === 0 && (
           <div style={{ textAlign: 'center', padding: '4rem', border: '1px dashed var(--border)', borderRadius: '8px' }}>
-            <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>✅</div>
             <p className="mono-label" style={{ color: 'var(--muted)' }}>No applications assigned to your address yet.</p>
           </div>
         )}
@@ -250,7 +243,6 @@ export default function OfficerDashboard() {
                 {/* Card header */}
                 <div style={{ padding: '1.25rem 1.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: selected === req.id.toString() ? '1px solid var(--border)' : 'none', background: selected === req.id.toString() ? 'rgba(0,0,0,0.02)' : 'transparent' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                    <span style={{ fontSize: '1.5rem' }}>{certEmoji(req.serviceType)}</span>
                     <div>
                       <div style={{ fontWeight: 500, fontSize: '0.9rem' }}>{certLabel(req.serviceType)}</div>
                       <div className="mono-label" style={{ color: 'var(--muted)', marginTop: '0.2rem' }}>
@@ -283,7 +275,7 @@ export default function OfficerDashboard() {
                       <div style={{ padding: '1.25rem', background: 'rgba(126,184,247,0.06)', border: '1px solid rgba(126,184,247,0.2)', borderRadius: '8px', marginBottom: '1rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                           <div>
-                            <div className="mono-label" style={{ color: '#7eb8f7', marginBottom: '0.2rem' }}>🔒 Encrypted Documents (Fileverse)</div>
+                            <div className="mono-label" style={{ color: '#7eb8f7', marginBottom: '0.2rem' }}>Encrypted Documents (Fileverse)</div>
                             <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', color: 'var(--muted)', wordBreak: 'break-all' }}>
                               {req.userDoc || 'No document uploaded'}
                             </div>
@@ -322,14 +314,14 @@ export default function OfficerDashboard() {
                           disabled={processing === req.id}
                           style={{ flex: 1, padding: '1rem', background: processing === req.id ? 'var(--border)' : '#1a2e1a', color: '#7bf796', border: '1px solid rgba(123,247,150,0.3)', borderRadius: '6px', cursor: processing === req.id ? 'not-allowed' : 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600 }}
                         >
-                          ✅ Approve & Issue Certificate
+                          Approve & Issue Certificate
                         </button>
                         <button
                           onClick={() => { setShowRejectModal(req.id); setTxError('') }}
                           disabled={processing === req.id}
                           style={{ flex: 1, padding: '1rem', background: '#2e1a1a', color: '#f7a87b', border: '1px solid rgba(247,168,123,0.3)', borderRadius: '6px', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600 }}
                         >
-                          ❌ Reject & Refund Citizen
+                          Reject & Refund Citizen
                         </button>
                       </div>
                     </div>
@@ -348,12 +340,11 @@ export default function OfficerDashboard() {
               {doneRequests.map(req => (
                 <div key={req.id.toString()} style={{ padding: '1rem 1.5rem', border: '1px solid var(--border)', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <span>{certEmoji(req.serviceType)}</span>
                     <span style={{ fontSize: '0.85rem' }}>{certLabel(req.serviceType)}</span>
                     <span className="mono-label" style={{ color: 'var(--muted)', fontSize: '0.65rem' }}>#{req.id.toString()}</span>
                   </div>
                   <span className="mono-label" style={{ padding: '0.25rem 0.65rem', borderRadius: '3px', background: req.status === 1 ? 'rgba(43,181,92,0.12)' : 'rgba(224,80,80,0.1)', color: req.status === 1 ? '#2bb55c' : '#e05050', border: `1px solid ${req.status === 1 ? 'rgba(43,181,92,0.3)' : 'rgba(224,80,80,0.2)'}` }}>
-                    {req.status === 1 ? '✓ ISSUED' : '✕ REJECTED'}
+                    {req.status === 1 ? 'ISSUED' : 'REJECTED'}
                   </span>
                 </div>
               ))}
@@ -376,7 +367,7 @@ export default function OfficerDashboard() {
 
             {/* Cert type label */}
             <div style={{ padding: '0.6rem 1rem', background: 'rgba(201,168,76,0.07)', border: '1px solid rgba(201,168,76,0.2)', borderRadius: '6px', marginBottom: '1.5rem', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.72rem', color: 'var(--gold)' }}>
-              {certEmoji(approveModal.serviceType)}  {certLabel(approveModal.serviceType).toUpperCase()}  ·  Request #{approveModal.id.toString()}
+              {certLabel(approveModal.serviceType).toUpperCase()}  ·  Request #{approveModal.id.toString()}
             </div>
 
             {/* Common fields */}
@@ -431,7 +422,7 @@ export default function OfficerDashboard() {
                 disabled={!citizenName.trim() || processing !== null}
                 style={{ flex: 2, padding: '0.85rem', background: !citizenName.trim() || processing !== null ? 'var(--border)' : '#1a2e1a', color: '#7bf796', border: '1px solid rgba(123,247,150,0.3)', borderRadius: '4px', cursor: !citizenName.trim() || processing !== null ? 'not-allowed' : 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600 }}
               >
-                {processing !== null ? '⏳ Issuing on blockchain...' : '✅ Issue Certificate →'}
+                {processing !== null ? 'Issuing on blockchain...' : 'Issue Certificate →'}
               </button>
             </div>
           </div>
@@ -465,10 +456,57 @@ export default function OfficerDashboard() {
                 disabled={!rejectReason.trim() || processing !== null}
                 style={{ flex: 1, padding: '0.85rem', background: rejectReason.trim() ? '#2e1a1a' : 'rgba(255,255,255,0.05)', color: '#f7a87b', border: 'none', borderRadius: '4px', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600 }}
               >
-                {rejecting ? '⏳ Confirming...' : 'Confirm Rejection →'}
+                {rejecting ? 'Confirming...' : 'Confirm Rejection →'}
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Success Alert */}
+      {successAlert && (
+        <div style={{
+          position: 'fixed', top: '1.5rem', right: '1.5rem', zIndex: 9999,
+          background: '#0f1f0f', border: '1px solid rgba(123,247,150,0.35)',
+          borderRadius: '10px', padding: '1.25rem 1.5rem',
+          display: 'flex', alignItems: 'flex-start', gap: '1rem',
+          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+          animation: 'slideIn 0.35s cubic-bezier(0.16,1,0.3,1)',
+          maxWidth: '360px',
+        }}>
+          <div style={{
+            width: '32px', height: '32px', borderRadius: '50%', flexShrink: 0,
+            background: 'rgba(123,247,150,0.15)', border: '1px solid rgba(123,247,150,0.3)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7bf796" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.72rem', color: '#7bf796', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
+              Certificate Issued
+            </div>
+            <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.8)', fontFamily: 'DM Sans, sans-serif', marginBottom: '0.6rem' }}>
+              {successAlert.type} issued to <strong>{successAlert.name}</strong> and recorded on-chain.
+            </div>
+            {successAlert.txHash && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.62rem', color: 'rgba(255,255,255,0.35)' }}>TX</span>
+                <a
+                  href={`https://sepolia.etherscan.io/tx/${successAlert.txHash}`}
+                  target="_blank" rel="noopener noreferrer"
+                  style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', color: '#7eb8f7', textDecoration: 'none', borderBottom: '1px solid rgba(126,184,247,0.3)', wordBreak: 'break-all' }}
+                >
+                  {successAlert.txHash.slice(0, 12)}...{successAlert.txHash.slice(-8)}
+                </a>
+                <button onClick={() => navigator.clipboard.writeText(successAlert.txHash)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.3)', fontSize: '0.7rem', padding: 0, flexShrink: 0 }}>
+                  ⧉
+                </button>
+              </div>
+            )}
+          </div>
+          <button onClick={() => setSuccessAlert(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.3)', fontSize: '1rem', lineHeight: 1, padding: '0', marginLeft: 'auto', flexShrink: 0 }}>×</button>
         </div>
       )}
     </div>

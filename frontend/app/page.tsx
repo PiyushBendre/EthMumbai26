@@ -457,16 +457,18 @@ export default function RecordPage() {
 
   const displayName = useCallback((addr: `0x${string}`) => ensCache[addr.toLowerCase()] ?? shortAddr(addr), [ensCache])
 
-  const filtered = rows.filter(r => {
-    if (onlyMine && address && r.citizen.toLowerCase() !== address.toLowerCase()) return false
-    if (excludeRejected && r.status === 2) return false
-    if (!search.trim()) return true
-    const q = search.toLowerCase()
-    return r.id.toString().includes(q) || r.citizen.toLowerCase().includes(q) ||
-      (ensCache[r.citizen.toLowerCase()] || '').toLowerCase().includes(q) ||
-      r.txHash.toLowerCase().includes(q) || certLabel(r.serviceType).toLowerCase().includes(q) ||
-      r.serviceType.toLowerCase().includes(q)
-  })
+  const filtered = rows
+    .filter(r => {
+      if (onlyMine && address && r.citizen.toLowerCase() !== address.toLowerCase()) return false
+      if (excludeRejected && r.status === 2) return false
+      if (!search.trim()) return true
+      const q = search.toLowerCase()
+      return r.id.toString().includes(q) || r.citizen.toLowerCase().includes(q) ||
+        (ensCache[r.citizen.toLowerCase()] || '').toLowerCase().includes(q) ||
+        r.txHash.toLowerCase().includes(q) || certLabel(r.serviceType).toLowerCase().includes(q) ||
+        r.serviceType.toLowerCase().includes(q)
+    })
+    .sort((a, b) => Number(b.timestamp) - Number(a.timestamp))
 
   return (
     <div style={{ background: 'var(--ink)' }}>
@@ -518,11 +520,6 @@ export default function RecordPage() {
 
         {/* Main content */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', position: 'relative', zIndex: 1, maxWidth: '1200px', margin: '0 auto', padding: 'clamp(3rem, 8vh, 6rem) clamp(1.5rem, 4vw, 3.5rem)', width: '100%' }}>
-
-          {/* Label */}
-          <OverflowReveal visible={heroVisible}>
-            
-          </OverflowReveal>
 
           {/* Giant headline — each word its own overflow reveal */}
           <h1 style={{ margin: 0, lineHeight: 1 }}>
@@ -656,8 +653,8 @@ export default function RecordPage() {
             {[
               { label: 'Total', value: rows.length, color: 'var(--ink)' },
               { label: 'Pending', value: rows.filter(r => r.status === 0).length, color: '#a07c10' },
-              { label: 'Approved', value: rows.filter(r => r.status === 2 || r.status === 3).length, color: '#1a7a3f' },
-              { label: 'Rejected', value: rows.filter(r => r.status === 1).length, color: '#b03030' },
+              { label: 'Approved', value: rows.filter(r => r.status === 1 || r.status === 3).length, color: '#1a7a3f' },
+              { label: 'Rejected', value: rows.filter(r => r.status === 2).length, color: '#b03030' },
             ].map(s => (
               <div key={s.label} style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
                 <span style={{ fontFamily: 'JetBrains Mono', fontSize: '1.1rem', fontWeight: 600, color: s.color }}>{s.value}</span>

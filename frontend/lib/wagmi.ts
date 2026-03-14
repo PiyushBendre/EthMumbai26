@@ -25,10 +25,8 @@ export const SERVICE_ADDRESS = (process.env.NEXT_PUBLIC_TRANSPARENT_SERVICE_ADDR
 export const MAIN_ADMIN_ADDRESS = (process.env.NEXT_PUBLIC_MAIN_ADMIN_ADDRESS || '0x0') as `0x${string}`
 
 export const CERT_TYPES = [
-  { id: 'income',   label: 'Income Certificate',   fee: '0.001', emoji: '💼' },
-  { id: 'caste',    label: 'Caste Certificate',     fee: '0.001', emoji: '📋' },
-  { id: 'domicile', label: 'Domicile Certificate',  fee: '0.001', emoji: '🏠' },
-  { id: 'birth',    label: 'Birth Certificate',     fee: '0.0005', emoji: '👶' },
-  { id: 'death',    label: 'Death Certificate',     fee: '0.0005', emoji: '📜' },
-  { id: 'marriage', label: 'Marriage Certificate',  fee: '0.002', emoji: '💍' },
+  { id: 'income',  label: 'Income Certificate',  fee: '0.001',  emoji: '' },
+  { id: 'caste',   label: 'Caste Certificate',   fee: '0.001',  emoji: '' },
+  { id: 'liquor',  label: 'Liquor Licence',      fee: '0.005',  emoji: '' },
+  { id: 'driving', label: 'Driving Licence',     fee: '0.003',  emoji: '' },
 ]

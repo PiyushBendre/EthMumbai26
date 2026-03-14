@@ -35,11 +35,7 @@ export interface ApplicationDDoc {
 /** Render a single uploaded file as metadata only (no base64 to keep payload small) */
 function renderFileInline(doc: { name: string; base64: string; type: string }): string {
   const sizeKB = (doc.base64.length * 0.75 / 1024).toFixed(0)
-  const isImage = doc.type.startsWith('image/')
-  const isPdf = doc.type === 'application/pdf'
-  const icon = isImage ? '🖼' : isPdf ? '📄' : '📎'
-
-  return `### ${icon} ${doc.name}
+  return `### ${doc.name}
 
 - **Type:** \`${doc.type}\`
 - **Size:** ~${sizeKB} KB
@@ -186,13 +182,13 @@ export async function createApplicationDDoc(
     })
     if (!res.ok) {
       console.warn('Fileverse create error:', res.status, await res.text().catch(() => ''))
-      return mockDDoc(data.applicantAddress + data.certType)
+      return await offlineDDoc({ appId: data.applicantAddress + data.certType, content: applicationToMarkdown(data) })
     }
     const ddoc = parseDDoc(await res.json())
     return await resolveRealUrl(ddoc)
   } catch (e) {
-    console.warn('Fileverse unreachable, using mock:', e)
-    return mockDDoc(data.applicantAddress + data.certType)
+    console.warn('Fileverse unreachable, using offline hash:', e)
+    return await offlineDDoc({ appId: data.applicantAddress + data.certType, content: applicationToMarkdown(data) })
   }
 }
 
@@ -247,19 +243,37 @@ export async function issueCertDDoc(params: {
     })
     if (!res.ok) {
       console.warn('Fileverse cert error:', res.status, await res.text().catch(() => ''))
-      return mockDDoc(params.appId + 'issued')
+      return await offlineDDoc({ appId: params.appId, content: certToMarkdown({ ...params, issuedAt }) })
     }
     const ddoc = parseDDoc(await res.json())
     return await resolveRealUrl(ddoc)
   } catch (e) {
-    console.warn('issueCertDDoc failed, using mock:', e)
-    return mockDDoc(params.appId + 'issued')
+    console.warn('issueCertDDoc failed, using offline hash:', e)
+    return await offlineDDoc({ appId: params.appId, content: certToMarkdown({ ...params, issuedAt }) })
   }
 }
 
-// ─── Mock (fallback when API not reachable) ───────────────────────────────────
+// ─── Offline fallback (Fileverse unreachable) ────────────────────────────────
 
-function mockDDoc(seed: string): DDoc {
-  const id = 'fv_' + Buffer.from(seed).toString('hex').slice(0, 32)
-  return { id, hash: id, url: `https://ddocs.new/${id}` }
+/**
+ * When Fileverse is unavailable, produce a deterministic content-addressed hash
+ * from the certificate data so the on-chain reference is still meaningful.
+ * Uses SHA-256 via SubtleCrypto (browser) or Node crypto (server).
+ */
+async function contentHash(data: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
+      return 'cert:' + Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('')
+    }
+  } catch {}
+  // Fallback: simple deterministic hex from charCodes
+  let h = 0
+  for (let i = 0; i < data.length; i++) { h = (Math.imul(31, h) + data.charCodeAt(i)) | 0 }
+  return 'cert:' + Math.abs(h).toString(16).padStart(8, '0') + Buffer.from(data.slice(0, 64)).toString('hex').slice(0, 48)
+}
+
+async function offlineDDoc(params: { appId: string; content: string }): Promise<DDoc> {
+  const id = await contentHash(params.appId + params.content)
+  return { id, hash: id, url: '' }
 }
