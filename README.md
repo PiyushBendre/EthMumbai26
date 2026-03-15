@@ -1,100 +1,89 @@
-# CertChain — ETHMumbai Hackathon
+# SARKAR ONCHAIN
 
-Privacy-first, decentralised certificate issuance platform.
+> **Transparent, tamper-proof, corruption-resistant government certificate issuance — powered by blockchain.**
 
-## Sponsor Tracks
-- **Fileverse** — E2E encrypted document storage via ddocs
-- **ENS** — On-chain role management via ENS text records
-- **Escrow** — Trustless fee settlement via Solidity smart contract
+SARKAR ON-CHAIN  moves the entire government certificate workflow onto the blockchain, replacing opaque, corruption-prone paper processes with a system that is transparent, verifiable, and accountable by design.
 
-## Quick Start
+---
 
-### 1. Clone & Install
+## The Problem
 
-```bash
-# Frontend
-cd frontend
-npm install
+Getting a government certificate — income, caste, domicile, birth, death, or marriage — is a nightmare for hundreds of millions of people:
 
-# Contracts
-cd contracts
-npm install
-npm install --save-dev @nomicfoundation/hardhat-toolbox
-```
+- **Opaque** — You submit an application and have no way to track what's happening.
+- **Corrupt** — Fees are collected in cash with no receipts. Officers can delay indefinitely or demand bribes.
+- **Inefficient** — Paper-based, manual, siloed. Lost files, re-submissions, endless waiting.
+- **Unverifiable** — Certificates are trivially forged. Verification requires calling an office or trusting a photocopy.
 
-### 2. Environment
+---
 
-Copy `.env.example` to `.env.local` in `/frontend` and fill in:
+## Our Solution
 
-```
-NEXT_PUBLIC_WALLETCONNECT_ID=   # from cloud.walletconnect.com
-NEXT_PUBLIC_RPC_URL=            # Sepolia RPC (Alchemy/Infura)
-NEXT_PUBLIC_ESCROW_ADDRESS=     # after deploying contracts
-NEXT_PUBLIC_REGISTRY_ADDRESS=   # after deploying contracts
-NEXT_PUBLIC_FILEVERSE_API_KEY=  # from fileverse.io
-```
+CertChain digitizes the entire lifecycle — application, review, issuance, and verification — on the Ethereum blockchain, introducing economic incentives that make corruption structurally impossible.
 
-### 3. Deploy Contracts
+### How It Works
 
-```bash
-cd contracts
-cp .env.example .env
-# Fill: PRIVATE_KEY, RPC_URL, ETHERSCAN_API_KEY
+The system has three actors:
 
-npx hardhat run scripts/deploy.ts --network sepolia
-# Copy output addresses to frontend .env.local
-```
+#### 1. Citizen
 
-### 4. Run Frontend
+- Navigate to `/apply` and select a certificate type (Income, Caste, Domicile, Birth, Death, Marriage).
+- Upload supporting documents — they are **end-to-end encrypted via Fileverse** before anything touches the blockchain.
+- On submission, a small ETH fee is **locked in a smart-contract escrow** (not sent to anyone).
+- Track application status in real time on your dashboard.
 
-```bash
-cd frontend
-npm run dev
-# Open http://localhost:3000
-```
+#### 2. Officer
 
-## Architecture
+- Government officers register and await admin approval.
+- Approved officers see a queue of assigned applications.
+- They review the encrypted documents and take action:
+  - **Approve** → Certificate is issued on-chain. Escrow is **automatically released** to the officer's wallet.
+  - **Reject** → A written reason is recorded on-chain. Escrow is **automatically refunded** to the citizen.
+- **Key insight:** Officers only get paid when they actually do their job. No room to collect a fee and sit on the application.
 
-```
-User submits docs → Fileverse API (E2E encrypted ddoc)
-                         ↓ ddoc hash
-     escrow.submit(certType, ddocHash, officer, {value: fee})
-                         ↓ fee locked
-     Officer reviews via Fileverse ddoc link
-                         ↓
-     Officer calls escrow.approve(appId, ensNode, issuedHash)
-     → ENS modifier: ensResolver.text(node, "role") == "officer" ✓
-     → fee.transfer(officer.address) ✓
-     → issuedDdocHash stored on-chain ✓
-```
+#### 3. Admin
 
-## Smart Contracts (Sepolia)
+- Controls officer onboarding — reviews and approves or revokes officer registrations.
+- Acts as the governance layer ensuring only legitimate officials operate in the system.
 
-- `CertEscrow.sol` — Main escrow with ENS role gate
-- `CertRegistry.sol` — Issued certificate registry
 
-## Pages
+## Privacy by Design
 
-| Route | Description |
-|-------|-------------|
-| `/` | Landing page |
-| `/register` | Citizen & officer registration |
-| `/apply` | Multi-step certificate application |
-| `/citizen` | Track applications, download certs |
-| `/dashboard/officer` | Review queue, approve/reject |
-| `/dashboard/admin` | Role management, fee config |
-| `/verify` | Public certificate verification |
+SARKAR ONCHAIN protects citizen identity while interacting with a public blockchain:
 
-## ENS Role System
+- **ENS Identities** — Users interact through human-readable names (`citizen.eth`) rather than exposing raw 32-character wallet addresses. This makes the system safer and more accessible for both citizens and officers.
+- **Off-chain Document Storage** — Sensitive documents are stored securely off-chain via Fileverse. Only their **hash references** are recorded on the blockchain.
+- **End-to-End Encryption** — Documents are encrypted using the Fileverse npm package before upload. The encrypted hash is routed through Fileverse and can only be verified by the AI agent and the assigned officer.
+- **Zero Exposure** — Personal information is never revealed publicly on-chain. Verification happens without compromising privacy.
 
-```
-Admin calls: ensResolver.setText(officerNode, "role", "officer")
-             ensResolver.setText(officerNode, "district", "mumbai")
-             ensResolver.setText(officerNode, "department", "revenue")
+---
+## Challenges We Faced
 
-Contract gate:
-  modifier onlyOfficer(bytes32 ensNode) {
-    require(ensResolver.text(ensNode, "role") == "officer");
-    _;
-  }
-```
+### Fileverse Integration
+- After deployment, encrypted document hashes were sometimes not detected or displayed on Fileverse.
+- Initial document retrieval took ~5 minutes due to time-complexity issues. We optimized the process and **reduced the delay significantly**.
+- Uploaded documents were not being retrieved properly in the records table. After continuous overnight debugging, we identified and resolved all root causes.
+
+### Encrypted Hash Routing
+- Fileverse was not accepting the encrypted hash directly. We solved this by **routing the particular key to the encrypted hash**, enabling proper verification.
+
+### Cloudflare Latency
+- Document approval through Cloudflare was initially slow. We **minimized the response time to ~10 seconds**.
+
+---
+
+## Why This Matters
+
+| Traditional System | SARKAR ONCHAIN |
+|---|---|
+| Submit and pray | Real-time tracking on dashboard |
+| Cash fees, no receipts | ETH escrow with automatic settlement |
+| Officers delay without consequence | Officers only paid on approval |
+| Paper certificates, easy to forge | On-chain certificates, tamper-proof |
+| No verification mechanism | Publicly verifiable on blockchain |
+| Wallet addresses expose identity | ENS names protect privacy |
+
+
+---
+
+> *"An officer only gets paid when they actually do their job. There's no room to collect a fee and sit on the application."*
