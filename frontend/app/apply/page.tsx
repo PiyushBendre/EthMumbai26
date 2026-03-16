@@ -1,21 +1,10 @@
 'use client'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { ConnectButton } from '@rainbow-me/rainbowkit'
 import { useAccount, usePublicClient } from 'wagmi'
 import Link from 'next/link'
 import { CERT_TYPES } from '@/lib/wagmi'
 import { useCreateRequest, useOfficerList, TS_ABI, SERVICE_ADDRESS } from '@/hooks/useTransparentService'
-import { createApplicationDDoc } from '@/lib/fileverse'
-
-interface DDocState {
-  id: string
-  hash: string
-  content: string | null
-  link: string | null
-  syncStatus: string
-  uploading: boolean
-  error: string | null
-}
 
 interface OfficerEntry {
   address: `0x${string}`
@@ -32,11 +21,11 @@ export default function ApplyPage() {
   const [notes, setNotes] = useState('')
   const [txHash, setTxHash] = useState('')
   const [txError, setTxError] = useState('')
-  const [ddoc, setDdoc] = useState<DDocState | null>(null)
+  const [appHash, setAppHash] = useState<string | null>(null)
+  const [hashing, setHashing] = useState(false)
+  const [hashError, setHashError] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [showAlert, setShowAlert] = useState(false)
-  const [uploading, setUploading] = useState(false)
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const { data: officerAddresses } = useOfficerList()
   const [verifiedOfficers, setVerifiedOfficers] = useState<OfficerEntry[]>([])
@@ -82,73 +71,38 @@ export default function ApplyPage() {
     fetchOfficers()
   }, [officerAddresses, publicClient])
 
+  // Reset hash when files change
   useEffect(() => {
-    if (!ddoc?.id || ddoc.id.startsWith('fv_') || ddoc.link?.includes('docs.fileverse.io')) return
-    let attempts = 0
-    const poll = async () => {
-      try {
-        const r = await fetch(`/api/fileverse?ddocId=${ddoc.id}`)
-        const d = await r.json()
-        const syncedLink = d.link && d.link.includes('docs.fileverse.io') ? d.link : null
-        setDdoc(prev => {
-          if (!prev) return prev
-          if (syncedLink && prev.hash) {
-            try { localStorage.setItem('fv_link_' + prev.hash, syncedLink) } catch {}
-          }
-          return {
-            ...prev,
-            content: d.content || prev.content,
-            syncStatus: d.syncStatus || prev.syncStatus,
-            link: syncedLink || prev.link,
-          }
-        })
-        if (!syncedLink && attempts < 60) {
-          attempts++
-          pollRef.current = setTimeout(poll, 3000)
-        }
-      } catch {}
-    }
-    pollRef.current = setTimeout(poll, 3000)
-    return () => { if (pollRef.current) clearTimeout(pollRef.current) }
-  }, [ddoc?.id])
+    setAppHash(null)
+    setHashError(null)
+  }, [files])
 
-  const uploadToFileverse = async () => {
-    if (!address) return
-    setDdoc({ id: '', hash: '', content: null, link: null, syncStatus: 'pending', uploading: true, error: null })
-    setUploading(true)
+  const prepareApplication = async () => {
+    if (!files.length) return
+    setHashing(true)
+    setHashError(null)
     try {
-      const encodedFiles = await Promise.all(
-        files.map(async f => ({
-          name: f.name,
-          type: f.type,
-          base64: await fileToBase64(f),
-        }))
-      )
-      const result = await createApplicationDDoc({
-        applicantAddress: address,
-        certType,
-        documents: encodedFiles,
-        submittedAt: new Date().toISOString(),
-        notes,
-      })
-      const initialLink = result.url || null
-      if (initialLink && result.hash) {
-        try { localStorage.setItem('fv_link_' + result.hash, initialLink) } catch {}
-      }
-      setDdoc({ id: result.id, hash: result.hash, content: null, link: initialLink, syncStatus: 'pending', uploading: false, error: null })
+      const buffers = await Promise.all(files.map(f => f.arrayBuffer()))
+      const totalSize = buffers.reduce((s, b) => s + b.byteLength, 0)
+      const combined = new Uint8Array(totalSize)
+      let offset = 0
+      for (const buf of buffers) { combined.set(new Uint8Array(buf), offset); offset += buf.byteLength }
+      const hashBuf = await crypto.subtle.digest('SHA-256', combined)
+      const hex = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
+      setAppHash('sha256:' + hex)
     } catch (e: any) {
-      setDdoc({ id: '', hash: '', content: null, link: null, syncStatus: 'failed', uploading: false, error: e?.message || 'Upload failed' })
+      setHashError(e?.message || 'Failed to hash files')
     } finally {
-      setUploading(false)
+      setHashing(false)
     }
   }
 
   const handleSubmit = async () => {
-    if (!address || !certType || !selectedCert || !ddoc?.hash) return
+    if (!address || !certType || !selectedCert || !appHash) return
     setTxError('')
     try {
       const officerAddress = selectedOfficer || '0x0000000000000000000000000000000000000000'
-      const hash = await createRequest(certType, ddoc.hash, officerAddress, selectedCert.fee)
+      const hash = await createRequest(certType, appHash, officerAddress, selectedCert.fee)
       setTxHash(hash || '')
       setShowAlert(true)
       setTimeout(() => {
@@ -160,6 +114,44 @@ export default function ApplyPage() {
     }
   }
 
+  const downloadApplicationPdf = () => {
+    if (!address || !selectedCert) return
+    const fileList = files.map(f =>
+      `<li style="margin:4px 0">${f.name} <span style="color:#888">(${(f.size / 1024).toFixed(0)} KB)</span></li>`
+    ).join('')
+    const win = window.open('', '_blank')
+    if (!win) return
+    win.document.write(`<!DOCTYPE html><html><head>
+      <title>Application — ${selectedCert.label}</title>
+      <style>
+        body{font-family:Georgia,serif;max-width:700px;margin:40px auto;color:#1A1A2E;line-height:1.6;}
+        h1{color:#1B3A6B;border-bottom:2px solid #B8962E;padding-bottom:10px;margin-bottom:24px;}
+        .field{margin:16px 0;}
+        .label{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:#5A5550;font-family:monospace;margin-bottom:4px;}
+        .value{font-size:14px;}
+        .hash{font-family:monospace;font-size:11px;word-break:break-all;background:#f5f5f5;padding:8px;border-radius:4px;border:1px solid #ddd;}
+        ul{padding-left:20px;margin-top:6px;}
+        .footer{margin-top:40px;font-size:11px;color:#888;font-family:monospace;border-top:1px solid #ddd;padding-top:12px;}
+        @media print{@page{margin:20mm;} body{margin:0;}}
+      </style>
+    </head><body>
+      <h1>${selectedCert.label} — Certificate Application</h1>
+      <div class="field"><div class="label">Applicant Wallet Address</div><div class="value hash">${address}</div></div>
+      <div class="field"><div class="label">Certificate Type</div><div class="value">${selectedCert.label}</div></div>
+      <div class="field"><div class="label">Fee Paid (Escrow)</div><div class="value">${selectedCert.fee} ETH</div></div>
+      <div class="field"><div class="label">Submitted At</div><div class="value">${new Date().toLocaleString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</div></div>
+      <div class="field"><div class="label">Documents Submitted (${files.length} file${files.length !== 1 ? 's' : ''})</div><ul>${fileList}</ul></div>
+      ${notes ? `<div class="field"><div class="label">Additional Notes</div><div class="value">${notes}</div></div>` : ''}
+      <div class="field"><div class="label">Document Hash (On-Chain Reference)</div><div class="value hash">${appHash || '—'}</div></div>
+      ${txHash ? `<div class="field"><div class="label">Transaction Hash</div><div class="value hash">${txHash}</div></div>` : ''}
+      <div class="footer">
+        Generated by Sarkar On-Chain &nbsp;|&nbsp; Network: Ethereum Sepolia &nbsp;|&nbsp; ${new Date().toISOString()}
+      </div>
+      <script>window.addEventListener('load',function(){setTimeout(function(){window.print();},200);});<\/script>
+    </body></html>`)
+    win.document.close()
+  }
+
   if (submitted) {
     return (
       <div style={{ maxWidth: '680px', margin: '0 auto', padding: '4rem 2rem', textAlign: 'center' }}>
@@ -168,18 +160,16 @@ export default function ApplyPage() {
         </div>
         <h1 className="display-heading" style={{ fontSize: '3rem', color: 'var(--gold)', marginBottom: '1rem' }}>Application Submitted</h1>
         <p style={{ color: 'var(--muted)', marginBottom: '2rem', lineHeight: 1.7, fontSize: '0.9rem' }}>
-          Your {selectedCert?.label} application is live on Sepolia. Documents are encrypted on Fileverse and the fee is locked in escrow.
+          Your {selectedCert?.label} application is live on Sepolia. The fee is locked in escrow awaiting officer review.
         </p>
         <div className="card-dark" style={{ marginBottom: '1.5rem', textAlign: 'left' }}>
-          <SummaryRow label="Fileverse Doc ID" value={ddoc?.id || 'N/A'} />
+          <SummaryRow label="Document Hash" value={appHash ? appHash.slice(0, 20) + '...' : 'N/A'} />
           <SummaryRow label="Transaction" value={txHash ? txHash.slice(0, 16) + '...' : 'N/A'} />
           <SummaryRow label="Status" value="PENDING REVIEW" />
         </div>
-        {ddoc?.link && (
-          <a href={ddoc.link} target="_blank" rel="noopener noreferrer" style={outlineLinkStyle}>
-            View on Fileverse
-          </a>
-        )}
+        <button onClick={downloadApplicationPdf} style={outlineBtnStyle}>
+          ⬇ Download Application PDF
+        </button>
         <Link href="/citizen" style={goldLinkStyle}>Track Application</Link>
       </div>
     )
@@ -188,8 +178,8 @@ export default function ApplyPage() {
   return (
     <div style={{ maxWidth: '680px', margin: '0 auto', padding: '4rem 2rem' }}>
       <h1 className="display-heading" style={{ fontSize: '3.5rem', marginBottom: '0.5rem' }}>Apply for Certificate</h1>
- 
-      <div  style={{ padding: '1.5rem', border: '1px solid var(--border)', borderRadius: '8px' }} >
+
+      <div style={{ padding: '1.5rem', border: '1px solid var(--border)', borderRadius: '8px' }}>
         <select
           value={certType}
           onChange={e => setCertType(e.target.value)}
@@ -236,36 +226,39 @@ export default function ApplyPage() {
           </div>
         )}
 
-        <p style={{ color: 'var(--muted)', fontSize: '0.82rem', marginBottom: '1rem', lineHeight: 1.6 }}>
-          Files are <strong style={{ color: 'var(--teal)' }}>end-to-end encrypted</strong> via Fileverse before being stored.
-        </p>
-        <div style={{
-          border: '2px dashed var(--border)', borderRadius: '8px',
-          padding: '2rem', textAlign: 'center',
-          background: files.length > 0 ? 'rgba(43,181,165,0.04)' : 'transparent',
-        }}>
-          <input type="file" multiple onChange={e => { if (e.target.files) setFiles(Array.from(e.target.files)) }} id="fileInput" style={{ display: 'none' }} />
-          <label htmlFor="fileInput" style={{
-            cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace',
-            fontSize: '0.75rem', letterSpacing: '0.1em', textTransform: 'uppercase',
-            padding: '0.75rem 1.5rem', background: 'var(--ink)', color: 'var(--paper)', borderRadius: '4px',
-          }}>Choose Files</label>
-          {files.length > 0 && (
-            <div style={{ marginTop: '1.25rem' }}>
-              {files.map(f => (
-                <div key={f.name} style={{
-                  display: 'flex', alignItems: 'center', gap: '0.5rem',
-                  padding: '0.5rem 1rem', background: 'rgba(0,0,0,0.04)',
-                  borderRadius: '4px', marginBottom: '0.5rem', fontSize: '0.82rem', textAlign: 'left',
-                }}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  {f.name}
-                  <span className="mono-label" style={{ marginLeft: 'auto', color: 'var(--muted)' }}>{(f.size / 1024).toFixed(0)} KB</span>
-                </div>
-              ))}
-            </div>
-          )}
+        <div style={{ marginTop: '1.25rem' }}>
+          <p style={{ color: 'var(--muted)', fontSize: '0.82rem', marginBottom: '1rem', lineHeight: 1.6 }}>
+            Upload your supporting documents. A <strong style={{ color: 'var(--teal)' }}>SHA-256 hash</strong> of the files will be stored on-chain as proof of submission.
+          </p>
+          <div style={{
+            border: '2px dashed var(--border)', borderRadius: '8px',
+            padding: '2rem', textAlign: 'center',
+            background: files.length > 0 ? 'rgba(43,181,165,0.04)' : 'transparent',
+          }}>
+            <input type="file" multiple onChange={e => { if (e.target.files) setFiles(Array.from(e.target.files)) }} id="fileInput" style={{ display: 'none' }} />
+            <label htmlFor="fileInput" style={{
+              cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace',
+              fontSize: '0.75rem', letterSpacing: '0.1em', textTransform: 'uppercase',
+              padding: '0.75rem 1.5rem', background: 'var(--ink)', color: 'var(--paper)', borderRadius: '4px',
+            }}>Choose Files</label>
+            {files.length > 0 && (
+              <div style={{ marginTop: '1.25rem' }}>
+                {files.map(f => (
+                  <div key={f.name} style={{
+                    display: 'flex', alignItems: 'center', gap: '0.5rem',
+                    padding: '0.5rem 1rem', background: 'rgba(0,0,0,0.04)',
+                    borderRadius: '4px', marginBottom: '0.5rem', fontSize: '0.82rem', textAlign: 'left',
+                  }}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    {f.name}
+                    <span className="mono-label" style={{ marginLeft: 'auto', color: 'var(--muted)' }}>{(f.size / 1024).toFixed(0)} KB</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
+
         <div style={{ marginTop: '1rem' }}>
           <label className="mono-label" style={{ color: 'var(--muted)', display: 'block', marginBottom: '0.5rem' }}>Additional Notes (optional)</label>
           <textarea value={notes} onChange={e => setNotes(e.target.value)}
@@ -278,23 +271,34 @@ export default function ApplyPage() {
             }} />
         </div>
 
-        {files.length > 0 && certType && !ddoc && (
-          <button onClick={uploadToFileverse} disabled={uploading} style={{
+        {/* Hash button */}
+        {files.length > 0 && certType && !appHash && (
+          <button onClick={prepareApplication} disabled={hashing} style={{
             marginTop: '1rem', padding: '0.75rem 1.5rem',
-            background: uploading ? 'var(--border)' : 'var(--ink)',
-            color: uploading ? 'var(--muted)' : 'var(--paper)',
-            border: 'none', borderRadius: '4px', cursor: uploading ? 'not-allowed' : 'pointer',
+            background: hashing ? 'var(--border)' : 'var(--ink)',
+            color: hashing ? 'var(--muted)' : 'var(--paper)',
+            border: 'none', borderRadius: '4px', cursor: hashing ? 'not-allowed' : 'pointer',
             fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem',
             letterSpacing: '0.1em', textTransform: 'uppercase',
           }}>
-            {uploading ? 'Encrypting...' : 'Encrypt & Upload to Fileverse'}
+            {hashing ? 'Hashing Files...' : 'Prepare Application'}
           </button>
         )}
 
-        {ddoc && <FileverseStatus ddoc={ddoc} onRetry={uploadToFileverse} />}
+        {/* Hash status */}
+        {appHash && (
+          <div style={{ marginTop: '1rem', padding: '0.85rem 1rem', border: '1px solid rgba(43,181,165,0.35)', borderRadius: '6px', background: 'rgba(43,181,165,0.05)' }}>
+            <div className="mono-label" style={{ color: 'var(--teal)', marginBottom: '0.35rem' }}>Document Hash Ready</div>
+            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.68rem', color: 'var(--muted)', wordBreak: 'break-all' }}>{appHash}</div>
+          </div>
+        )}
+        {hashError && (
+          <div style={{ marginTop: '0.75rem', padding: '0.6rem 1rem', background: 'rgba(255,80,80,0.07)', border: '1px solid rgba(255,80,80,0.2)', borderRadius: '5px', color: '#e05050', fontSize: '0.8rem' }}>
+            {hashError}
+          </div>
+        )}
 
-        <div className="card-dark" style={{ marginBottom: '1.25rem' }}>
-          
+        <div className="card-dark" style={{ marginBottom: '1.25rem', marginTop: '1.25rem' }}>
           <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '1.25rem' }}>Summary</div>
           <SummaryRow label="Certificate Type" value={selectedCert?.label || '—'} />
           <SummaryRow
@@ -303,10 +307,9 @@ export default function ApplyPage() {
               ? (verifiedOfficers.find(o => o.address === selectedOfficer)?.ensName || `${selectedOfficer.slice(0, 6)}...${selectedOfficer.slice(-4)}`)
               : 'Unassigned (Admin will assign)'}
           />
-          <SummaryRow label="Documents" value={files.length > 0 ? `${files.length} file(s) — Fileverse encrypted` : '—'} />
+          <SummaryRow label="Documents" value={files.length > 0 ? `${files.length} file(s)` : '—'} />
           <SummaryRow label="Fees" value={selectedCert ? `${selectedCert.fee} ETH` : '—'} gold />
         </div>
-
 
         {txError && (
           <div style={{ padding: '0.75rem 1rem', marginBottom: '1.25rem', background: 'rgba(255,80,80,0.08)', border: '1px solid rgba(255,80,80,0.2)', borderRadius: '6px', color: '#e05050', fontSize: '0.82rem' }}>
@@ -322,52 +325,25 @@ export default function ApplyPage() {
         ) : (
           <button
             onClick={handleSubmit}
-            disabled={!certType || files.length === 0 || isPending || ddoc?.uploading || !ddoc?.hash || !!ddoc?.id.startsWith('fv_')}
+            disabled={!certType || files.length === 0 || isPending || !appHash}
             style={{
               width: '100%', padding: '1rem',
-              background: (!certType || files.length === 0 || isPending || ddoc?.uploading || !ddoc?.hash || !!ddoc?.id.startsWith('fv_'))
+              background: (!certType || files.length === 0 || isPending || !appHash)
                 ? 'var(--border)' : 'var(--ink)',
-              color: (!certType || files.length === 0 || isPending || ddoc?.uploading || !ddoc?.hash || !!ddoc?.id.startsWith('fv_'))
+              color: (!certType || files.length === 0 || isPending || !appHash)
                 ? 'var(--muted)' : 'var(--paper)',
               border: 'none', borderRadius: '4px',
               fontFamily: 'JetBrains Mono, monospace', fontSize: '0.75rem',
               letterSpacing: '0.1em', textTransform: 'uppercase',
-              cursor: (!certType || files.length === 0 || isPending || ddoc?.uploading || !ddoc?.hash || !!ddoc?.id.startsWith('fv_'))
+              cursor: (!certType || files.length === 0 || isPending || !appHash)
                 ? 'not-allowed' : 'pointer',
               fontWeight: 600,
             }}
           >
-            {ddoc?.uploading ? 'Encrypting to Fileverse...' : isPending ? 'Confirming on Sepolia...' : selectedCert ? `Submit & Lock ${selectedCert.fee} ETH` : 'Submit Application'}
+            {isPending ? 'Confirming on Sepolia...' : !appHash ? 'Prepare Application First' : selectedCert ? `Submit & Lock ${selectedCert.fee} ETH` : 'Submit Application'}
           </button>
         )}
       </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
       {showAlert && (
         <div style={{
@@ -390,81 +366,6 @@ export default function ApplyPage() {
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div style={{ marginBottom: '2.5rem' }}>
-      <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '1rem', fontSize: '0.7rem', letterSpacing: '0.12em' }}>{label}</div>
-      <div style={{ border: '1px solid var(--border)', borderRadius: '8px', padding: '1.5rem' }}>
-        {children}
-      </div>
-    </div>
-  )
-}
-
-function FileverseStatus({ ddoc, onRetry }: { ddoc: DDocState; onRetry: () => void }) {
-  const isMock = !ddoc.id || ddoc.id.startsWith('fv_')
-  const isSynced = ddoc.link?.includes('docs.fileverse.io') ?? false
-
-  return (
-    <div style={{
-      marginTop: '1rem',
-      border: `1px solid ${isMock ? 'rgba(247,168,123,0.3)' : 'rgba(126,184,247,0.35)'}`,
-      borderRadius: '8px', overflow: 'hidden',
-    }}>
-      <div style={{
-        padding: '0.75rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        background: isMock ? 'rgba(247,168,123,0.08)' : 'rgba(126,184,247,0.1)',
-        borderBottom: `1px solid ${isMock ? 'rgba(247,168,123,0.2)' : 'rgba(126,184,247,0.2)'}`,
-      }}>
-        <span className="mono-label" style={{ color: isMock ? '#f7a87b' : '#7eb8f7' }}>
-          {ddoc.uploading ? 'Uploading to Fileverse...' : isMock ? 'Fileverse Upload Failed' : 'Fileverse Encrypted Document'}
-        </span>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          {!ddoc.uploading && !isMock && (
-            <span style={{
-              fontFamily: 'JetBrains Mono, monospace', fontSize: '0.58rem',
-              padding: '0.15rem 0.45rem', borderRadius: '3px',
-              background: isSynced ? 'rgba(123,247,150,0.15)' : 'rgba(201,168,76,0.15)',
-              color: isSynced ? '#7bf796' : 'var(--gold)',
-            }}>
-              {isSynced ? 'ON-CHAIN' : ddoc.link ? 'ENCRYPTED' : 'SYNCING...'}
-            </span>
-          )}
-          {ddoc.link ? (
-            <a href={ddoc.link} target="_blank" rel="noopener noreferrer" style={{
-              fontFamily: 'JetBrains Mono, monospace', fontSize: '0.62rem',
-              padding: '0.3rem 0.75rem', borderRadius: '4px', textDecoration: 'none',
-              background: 'rgba(123,247,150,0.15)', color: '#7bf796',
-              border: '1px solid rgba(123,247,150,0.35)',
-            }}>View</a>
-          ) : isMock && !ddoc.uploading ? (
-            <button onClick={onRetry} style={{
-              fontFamily: 'JetBrains Mono, monospace', fontSize: '0.62rem',
-              padding: '0.3rem 0.75rem', borderRadius: '4px', cursor: 'pointer',
-              background: 'rgba(247,168,123,0.15)', color: '#f7a87b',
-              border: '1px solid rgba(247,168,123,0.35)',
-            }}>Retry</button>
-          ) : null}
-        </div>
-      </div>
-      <div style={{ padding: '0.85rem 1rem' }}>
-        {ddoc.uploading ? (
-          <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Uploading your documents...</span>
-        ) : isMock ? (
-          <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>{ddoc.error || 'Could not reach Fileverse API.'}</span>
-        ) : (
-          <div>
-            <div className="mono-label" style={{ color: 'var(--muted)', marginBottom: '0.3rem' }}>Fileverse Doc ID</div>
-            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.78rem', color: '#7eb8f7', wordBreak: 'break-all' }}>
-              {ddoc.id}
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   )
 }
@@ -496,20 +397,11 @@ const goldLinkStyle: React.CSSProperties = {
   letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600,
 }
 
-const outlineLinkStyle: React.CSSProperties = {
+const outlineBtnStyle: React.CSSProperties = {
   display: 'inline-block', marginBottom: '1rem', marginRight: '1rem',
   background: 'rgba(126,184,247,0.15)', color: '#7eb8f7',
   padding: '0.85rem 2rem', borderRadius: '4px', textDecoration: 'none',
   fontFamily: 'JetBrains Mono, monospace', fontSize: '0.75rem',
   letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600,
-  border: '1px solid rgba(126,184,247,0.3)',
-}
-
-async function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve((reader.result as string).split(',')[1])
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
+  border: '1px solid rgba(126,184,247,0.3)', cursor: 'pointer',
 }

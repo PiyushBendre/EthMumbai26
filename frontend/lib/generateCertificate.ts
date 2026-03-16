@@ -46,6 +46,37 @@ export function generateCertificatePNG(data: CertificateData): string {
   return canvas.toDataURL('image/png')
 }
 
+// ── PDF Download ───────────────────────────────────────────────────────────────
+/**
+ * Generates the certificate PNG and opens a print-to-PDF dialog in a new window.
+ * Falls back to PNG download if popups are blocked.
+ */
+export function downloadCertificateAsPdf(data: CertificateData, filename: string) {
+  const png = generateCertificatePNG(data)
+  const win = window.open('', '_blank')
+  if (!win) {
+    // Popup blocked — fall back to PNG download
+    const a = document.createElement('a')
+    a.href = png
+    a.download = filename.replace(/\.pdf$/i, '.png')
+    a.click()
+    return
+  }
+  win.document.write(`<!DOCTYPE html><html><head>
+    <title>${filename}</title>
+    <style>
+      *{margin:0;padding:0;box-sizing:border-box;}
+      body{background:#fff;}
+      img{width:210mm;max-width:100%;display:block;margin:0 auto;}
+      @media print{@page{margin:0;size:A4 portrait;} body{margin:0;}}
+    </style>
+  </head><body>
+    <img src="${png}">
+    <script>window.addEventListener('load',function(){setTimeout(function(){window.print();},200);});<\/script>
+  </body></html>`)
+  win.document.close()
+}
+
 // ── Background ────────────────────────────────────────────────────────────────
 function drawBackground(ctx: CanvasRenderingContext2D, W: number, H: number) {
   ctx.fillStyle = CREAM

@@ -5,6 +5,7 @@ import { useAccount, usePublicClient } from 'wagmi'
 import { formatEther } from 'viem'
 import { CERT_TYPES } from '@/lib/wagmi'
 import { useApproveRequest, useRejectRequest, useOfficerRequests, TS_ABI, SERVICE_ADDRESS } from '@/hooks/useTransparentService'
+import { generateCertificatePNG, downloadCertificateAsPdf, CertificateData } from '@/lib/generateCertificate'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface ServiceRequest {
@@ -68,7 +69,6 @@ export default function OfficerDashboard() {
   const [selected, setSelected]   = useState<string | null>(null)
   const [processing, setProcessing] = useState<bigint | null>(null)
   const [txError, setTxError]     = useState('')
-  const [resolvedDocUrls, setResolvedDocUrls] = useState<Record<string, string>>({})
 
   // Reject modal
   const [showRejectModal, setShowRejectModal]   = useState<bigint | null>(null)
@@ -121,21 +121,6 @@ export default function OfficerDashboard() {
     run()
   }, [requestIds, publicClient])
 
-  // Resolve Fileverse URLs
-  useEffect(() => {
-    requests.filter(r => r.userDoc?.includes('ddocs.new/d/')).forEach(async req => {
-      try {
-        const match = req.userDoc.match(/ddocs\.new\/d\/([^#?]+)/)
-        if (!match) return
-        const res = await fetch(`/api/fileverse?ddocId=${match[1]}`)
-        if (!res.ok) return
-        const d = await res.json()
-        if ((d?.link as string)?.startsWith('https://docs.fileverse.io/')) {
-          setResolvedDocUrls(prev => ({ ...prev, [req.userDoc]: d.link }))
-        }
-      } catch {}
-    })
-  }, [requests])
 
   // Open cert-details modal
   const openApproveModal = (req: ServiceRequest) => {
@@ -200,9 +185,8 @@ export default function OfficerDashboard() {
   const pendingRequests = requests.filter(r => r.status === 0)
   const doneRequests    = requests.filter(r => r.status !== 0)
 
-  const docLink = (userDoc: string) =>
-    resolvedDocUrls[userDoc] ||
-    (userDoc.startsWith('https://') ? userDoc : `https://ddocs.new/${userDoc}`)
+  // userDoc is now a SHA-256 hash stored on-chain — no external link
+  const docLink = (_userDoc: string) => null
 
   return (
     <div style={{ minHeight: '100vh' }}>
@@ -273,23 +257,12 @@ export default function OfficerDashboard() {
                         <div className="mono-label" style={{ color: '#7eb8f7' }}>Review Citizen Documents</div>
                       </div>
                       <div style={{ padding: '1.25rem', background: 'rgba(126,184,247,0.06)', border: '1px solid rgba(126,184,247,0.2)', borderRadius: '8px', marginBottom: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                          <div>
-                            <div className="mono-label" style={{ color: '#7eb8f7', marginBottom: '0.2rem' }}>Encrypted Documents (Fileverse)</div>
-                            <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', color: 'var(--muted)', wordBreak: 'break-all' }}>
-                              {req.userDoc || 'No document uploaded'}
-                            </div>
-                          </div>
-                          {req.userDoc && (
-                            <a href={docLink(req.userDoc)} target="_blank" rel="noopener noreferrer"
-                              style={{ padding: '0.65rem 1.25rem', background: '#1a1a2e', color: '#7eb8f7', borderRadius: '6px', textDecoration: 'none', whiteSpace: 'nowrap', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600, border: '1px solid rgba(126,184,247,0.25)', flexShrink: 0, marginLeft: '1rem' }}
-                            >
-                              Open Docs ↗
-                            </a>
-                          )}
+                        <div className="mono-label" style={{ color: '#7eb8f7', marginBottom: '0.5rem' }}>Submitted Document Hash</div>
+                        <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.68rem', color: 'var(--muted)', wordBreak: 'break-all', padding: '0.5rem 0.75rem', background: 'rgba(0,0,0,0.15)', borderRadius: '4px' }}>
+                          {req.userDoc || 'No document reference'}
                         </div>
-                        <div style={{ padding: '0.5rem 0.85rem', background: 'rgba(126,184,247,0.08)', borderRadius: '4px', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', color: 'rgba(126,184,247,0.7)' }}>
-                          Verify the uploaded documents before proceeding.
+                        <div style={{ marginTop: '0.75rem', padding: '0.5rem 0.85rem', background: 'rgba(126,184,247,0.08)', borderRadius: '4px', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', color: 'rgba(126,184,247,0.7)' }}>
+                          SHA-256 fingerprint of citizen-submitted files, stored on-chain as proof of submission.
                         </div>
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
@@ -410,7 +383,35 @@ export default function OfficerDashboard() {
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
+            {/* PDF preview button */}
+            {citizenName.trim() && approveModal && (
+              <button
+                onClick={() => {
+                  const knownKeys = new Set(['certType', 'certTypeLabel', 'citizenName', 'fatherName', 'citizen', 'officer', 'issuedOn', 'feePaid', 'blockchain'])
+                  const details: Record<string, string> = {}
+                  for (const [k, v] of Object.entries(certFieldValues)) {
+                    if (!knownKeys.has(k) && v) details[k] = v
+                  }
+                  const preview: CertificateData = {
+                    certType: approveModal.serviceType,
+                    certTypeLabel: certLabel(approveModal.serviceType),
+                    citizenName: citizenName.trim(),
+                    fatherName: fatherName.trim() || undefined,
+                    citizenAddress: approveModal.citizen,
+                    officerAddress: address || '0x',
+                    appId: approveModal.id.toString(),
+                    issuedAt: new Date().toISOString(),
+                    details,
+                  }
+                  downloadCertificateAsPdf(preview, `${certLabel(approveModal.serviceType).replace(/\s+/g, '_')}_preview.pdf`)
+                }}
+                style={{ width: '100%', padding: '0.7rem', marginTop: '1rem', background: 'rgba(201,168,76,0.08)', color: 'var(--gold)', border: '1px solid rgba(201,168,76,0.25)', borderRadius: '4px', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600 }}
+              >
+                ⬇ Preview Certificate PDF
+              </button>
+            )}
+
+            <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
               <button
                 onClick={() => { setApproveModal(null); setTxError('') }}
                 style={{ flex: 1, padding: '0.85rem', background: 'transparent', color: 'var(--ink)', border: '1px solid var(--border)', borderRadius: '4px', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}

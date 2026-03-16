@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { formatEther } from 'viem'
 import { CERT_TYPES } from '@/lib/wagmi'
 import { useCitizenRequests, TS_ABI, SERVICE_ADDRESS } from '@/hooks/useTransparentService'
-import { generateCertificatePNG, CertificateData } from '@/lib/generateCertificate'
+import { generateCertificatePNG, downloadCertificateAsPdf, CertificateData } from '@/lib/generateCertificate'
 
 interface ServiceRequest {
   id: bigint
@@ -32,8 +32,7 @@ export default function CitizenDashboard() {
   const [expanded, setExpanded] = useState<string | null>(null)
 
   // Certificate viewer
-  const [certModal, setCertModal]     = useState<{ req: ServiceRequest; png: string } | null>(null)
-  const [certLoading, setCertLoading] = useState<string | null>(null) // request id being loaded
+  const [certModal, setCertModal]     = useState<{ req: ServiceRequest; png: string; certData: CertificateData } | null>(null)
   const [certError, setCertError]     = useState<string | null>(null)
 
   const certLabel = (t: string) => CERT_TYPES.find(c => c.id === t)?.label || t
@@ -70,62 +69,43 @@ export default function CitizenDashboard() {
     run()
   }, [requestIds, publicClient])
 
-  // Extract cert-data JSON from Fileverse markdown content
-  const parseCertData = (content: string): CertificateData | null => {
-    try {
-      const match = content.match(/```cert-data\n([\s\S]*?)\n```/)
-      if (!match) return null
-      return JSON.parse(match[1]) as CertificateData
-    } catch { return null }
-  }
-
-  // Resolve adminDoc to a real URL or fetch by ddocId
-  const resolveAdminDocId = (adminDoc: string): string | null => {
-    if (!adminDoc) return null
-    // If it's a full URL: https://docs.fileverse.io/... or https://ddocs.new/...
-    if (adminDoc.startsWith('https://docs.fileverse.io/')) {
-      // extract ddocId from URL path
-      const parts = adminDoc.split('/')
-      return parts[parts.length - 1]?.split('#')[0] || null
-    }
-    if (adminDoc.startsWith('https://ddocs.new/d/')) {
-      const parts = adminDoc.split('/d/')
-      return parts[1]?.split('#')[0] || null
-    }
-    if (adminDoc.startsWith('https://ddocs.new/')) {
-      const parts = adminDoc.split('/')
-      return parts[parts.length - 1]?.split('#')[0] || null
-    }
-    // Treat as raw ddocId
-    if (!adminDoc.startsWith('http') && adminDoc.length > 5) return adminDoc
-    return null
-  }
-
-  // Load certificate from Fileverse and generate PNG
-  const loadCertificate = useCallback(async (req: ServiceRequest) => {
-    setCertLoading(req.id.toString())
+  // Parse certificate data directly from the on-chain adminDoc JSON string
+  const loadCertificate = useCallback((req: ServiceRequest) => {
     setCertError(null)
     try {
-      const ddocId = resolveAdminDocId(req.adminDoc)
-      if (!ddocId) throw new Error('No certificate document found for this request.')
+      if (!req.adminDoc) throw new Error('No certificate data found for this request.')
 
-      const res = await fetch(`/api/fileverse?ddocId=${ddocId}`)
-      if (!res.ok) throw new Error(`Could not fetch certificate document (${res.status}).`)
-      const data = await res.json()
-      const content: string = data?.content ?? data?.data?.content ?? ''
-      if (!content) throw new Error('Certificate document is empty or still syncing.')
+      let raw: any
+      try {
+        raw = JSON.parse(req.adminDoc)
+      } catch {
+        throw new Error('Certificate data could not be read. It may be from an older version.')
+      }
 
-      const certData = parseCertData(content)
-      if (!certData) throw new Error('Certificate data not found. The document may be from an older version or still syncing.')
+      const knownKeys = new Set(['certType', 'certTypeLabel', 'citizenName', 'fatherName', 'citizen', 'officer', 'issuedOn', 'feePaid', 'blockchain'])
+      const details: Record<string, string> = {}
+      for (const [k, v] of Object.entries(raw)) {
+        if (!knownKeys.has(k) && typeof v === 'string' && v) details[k] = v
+      }
+
+      const certData: CertificateData = {
+        certType:      raw.certType || req.serviceType,
+        certTypeLabel: raw.certTypeLabel || certLabel(req.serviceType),
+        citizenName:   raw.citizenName || '',
+        fatherName:    raw.fatherName || undefined,
+        citizenAddress: raw.citizen || req.citizen,
+        officerAddress: raw.officer || req.officer,
+        appId:         req.id.toString(),
+        issuedAt:      new Date(Number(req.verifiedTimestamp || req.timestamp) * 1000).toISOString(),
+        details,
+      }
 
       const png = generateCertificatePNG(certData)
-      setCertModal({ req, png })
+      setCertModal({ req, png, certData })
     } catch (e: any) {
       setCertError(e?.message || 'Failed to load certificate.')
-    } finally {
-      setCertLoading(null)
     }
-  }, [])
+  }, [certLabel])
 
   // Download PNG
   const downloadCert = (png: string, req: ServiceRequest) => {
@@ -142,7 +122,8 @@ export default function CitizenDashboard() {
   const docLink = (userDoc: string) => {
     if (!userDoc) return null
     if (userDoc.startsWith('http')) return userDoc
-    return `https://ddocs.new/${userDoc}`
+    // Show raw hash value (no external link without Fileverse)
+    return null
   }
 
   return (
@@ -224,13 +205,12 @@ export default function CitizenDashboard() {
                       <span className="mono-label" style={{ padding: '0.3rem 0.8rem', borderRadius: '20px', background: 'rgba(43,181,92,0.12)', color: '#2bb55c', border: '1px solid rgba(43,181,92,0.3)' }}>
                         ✓ ISSUED
                       </span>
-                      {/* Download certificate button */}
+                      {/* View / download certificate button */}
                       <button
                         onClick={() => loadCertificate(req)}
-                        disabled={certLoading === req.id.toString()}
-                        style={{ padding: '0.65rem 1.25rem', background: '#2bb55c', color: '#fff', borderRadius: '6px', border: 'none', cursor: certLoading === req.id.toString() ? 'not-allowed' : 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, opacity: certLoading === req.id.toString() ? 0.7 : 1 }}
+                        style={{ padding: '0.65rem 1.25rem', background: '#2bb55c', color: '#fff', borderRadius: '6px', border: 'none', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700 }}
                       >
-                        {certLoading === req.id.toString() ? '⏳ Loading...' : '📄 View Certificate'}
+                        📄 View Certificate
                       </button>
                     </div>
                   </div>
@@ -367,8 +347,14 @@ export default function CitizenDashboard() {
               </div>
               <div style={{ display: 'flex', gap: '0.75rem' }}>
                 <button
-                  onClick={() => downloadCert(certModal.png, certModal.req)}
+                  onClick={() => downloadCertificateAsPdf(certModal.certData, `${certLabel(certModal.req.serviceType).replace(/\s+/g, '_')}_${certModal.req.id.toString()}.pdf`)}
                   style={{ padding: '0.6rem 1.2rem', background: 'var(--gold)', color: 'var(--ink)', border: 'none', borderRadius: '5px', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700 }}
+                >
+                  ⬇ Download PDF
+                </button>
+                <button
+                  onClick={() => downloadCert(certModal.png, certModal.req)}
+                  style={{ padding: '0.6rem 1.2rem', background: 'rgba(255,255,255,0.12)', color: 'var(--paper)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '5px', cursor: 'pointer', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 600 }}
                 >
                   ⬇ Download PNG
                 </button>
